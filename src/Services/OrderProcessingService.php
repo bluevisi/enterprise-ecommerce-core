@@ -24,8 +24,9 @@ class OrderProcessingService
             $calculatedTotal = 0.0;
             $lockedProducts  = [];
 
-            $lockStmt = $this->pdo->prepare(
-                'SELECT id, price, stock_quantity FROM products WHERE sku = ? FOR UPDATE'
+            $forUpdate = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $lockStmt  = $this->pdo->prepare(
+                "SELECT id, price, stock_quantity FROM products WHERE sku = ?{$forUpdate}"
             );
             $updateStmt = $this->pdo->prepare(
                 'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?'
