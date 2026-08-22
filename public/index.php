@@ -11,16 +11,17 @@ header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
-    echo json_encode(['error' => 'Method Not Allowed. Use POST.']);
+    header('Allow: POST');
+    echo json_encode(['error' => 'Method Not Allowed.']);
     exit;
 }
 
-$body = file_get_contents('php://input');
-$data = json_decode($body, true);
+$raw  = (string) file_get_contents('php://input');
+$data = json_decode($raw, true);
 
-if (!is_array($data)) {
+if (json_last_error() !== JSON_ERROR_NONE || !is_array($data)) {
     http_response_code(400);
-    echo json_encode(['error' => 'Invalid JSON body.']);
+    echo json_encode(['error' => 'Request body must be valid JSON.']);
     exit;
 }
 
@@ -30,41 +31,46 @@ $total      = $data['total']       ?? null;
 
 if (!is_int($customerId) || $customerId < 1) {
     http_response_code(422);
-    echo json_encode(['error' => 'Field "customer_id" must be a positive integer.']);
+    echo json_encode(['error' => '"customer_id" must be a positive integer.']);
     exit;
 }
 
-if (!is_array($items) || count($items) === 0) {
+if (!is_array($items) || $items === []) {
     http_response_code(422);
-    echo json_encode(['error' => 'Field "items" must be a non-empty array.']);
+    echo json_encode(['error' => '"items" must be a non-empty array.']);
     exit;
 }
 
-foreach ($items as $item) {
-    if (!isset($item['sku'], $item['quantity']) || !is_string($item['sku']) || !is_int($item['quantity'])) {
+foreach ($items as $index => $item) {
+    if (
+        !is_array($item)
+        || !isset($item['sku'], $item['quantity'])
+        || !is_string($item['sku'])
+        || $item['sku'] === ''
+        || !is_int($item['quantity'])
+    ) {
         http_response_code(422);
-        echo json_encode(['error' => 'Each item must have a string "sku" and integer "quantity".']);
+        echo json_encode(['error' => "Item at index {$index} must have a non-empty string \"sku\" and integer \"quantity\"."]);
         exit;
     }
 }
 
-if (!is_float($total) && !is_int($total)) {
+if (!is_int($total) && !is_float($total)) {
     http_response_code(422);
-    echo json_encode(['error' => 'Field "total" must be a numeric value.']);
+    echo json_encode(['error' => '"total" must be a numeric value.']);
     exit;
 }
 
 try {
-    $pdo     = Database::getInstance();
-    $service = new OrderProcessingService($pdo);
-    $result  = $service->processCheckout($customerId, $items, (float) $total);
+    $service = new OrderProcessingService(Database::getInstance());
+    $order   = $service->processCheckout($customerId, $items, (float) $total);
 
     http_response_code(201);
-    echo json_encode(['success' => true, 'order' => $result]);
+    echo json_encode(['order' => $order]);
 } catch (RuntimeException $e) {
     http_response_code(422);
     echo json_encode(['error' => $e->getMessage()]);
-} catch (Throwable $e) {
+} catch (Throwable) {
     http_response_code(500);
-    echo json_encode(['error' => 'Internal server error.']);
+    echo json_encode(['error' => 'An unexpected error occurred.']);
 }

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use PDO;
+use PDOException;
 use RuntimeException;
-use Throwable;
 
 class OrderProcessingService
 {
@@ -15,7 +15,6 @@ class OrderProcessingService
     /**
      * @param  array<array{sku: string, quantity: int}> $cartItems
      * @return array{order_reference: string, total: float, status: string}
-     * @throws RuntimeException
      */
     public function processCheckout(int $customerId, array $cartItems, float $expectedTotal): array
     {
@@ -25,6 +24,13 @@ class OrderProcessingService
             $calculatedTotal = 0.0;
             $lockedProducts  = [];
 
+            $lockStmt = $this->pdo->prepare(
+                'SELECT id, price, stock_quantity FROM products WHERE sku = ? FOR UPDATE'
+            );
+            $updateStmt = $this->pdo->prepare(
+                'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?'
+            );
+
             foreach ($cartItems as $item) {
                 $sku      = $item['sku'];
                 $quantity = (int) $item['quantity'];
@@ -33,11 +39,8 @@ class OrderProcessingService
                     throw new RuntimeException("Invalid quantity for SKU {$sku}.");
                 }
 
-                $stmt = $this->pdo->prepare(
-                    'SELECT id, price, stock_quantity FROM products WHERE sku = ? FOR UPDATE'
-                );
-                $stmt->execute([$sku]);
-                $product = $stmt->fetch();
+                $lockStmt->execute([$sku]);
+                $product = $lockStmt->fetch();
 
                 if ($product === false) {
                     throw new RuntimeException("Product not found: {$sku}.");
@@ -49,40 +52,39 @@ class OrderProcessingService
                     );
                 }
 
-                $calculatedTotal        += (float) $product['price'] * $quantity;
-                $lockedProducts[$sku]    = ['id' => $product['id'], 'quantity' => $quantity];
+                $calculatedTotal          += (float) $product['price'] * $quantity;
+                $lockedProducts[$sku]      = ['id' => $product['id'], 'quantity' => $quantity];
             }
 
             if (abs($calculatedTotal - $expectedTotal) > 0.01) {
                 throw new RuntimeException(
-                    "Total mismatch: expected {$expectedTotal}, calculated {$calculatedTotal}."
+                    sprintf('Total mismatch: expected %.2f, calculated %.2f.', $expectedTotal, $calculatedTotal)
                 );
             }
 
-            $orderReference = $this->generateOrderReference();
-
-            $insertOrder = $this->pdo->prepare(
+            $reference   = $this->generateOrderReference();
+            $insertStmt  = $this->pdo->prepare(
                 'INSERT INTO orders (order_reference, customer_id, total_amount, status) VALUES (?, ?, ?, ?)'
             );
-            $insertOrder->execute([$orderReference, $customerId, $calculatedTotal, 'confirmed']);
+            $insertStmt->execute([$reference, $customerId, $calculatedTotal, 'confirmed']);
 
-            $decrementStock = $this->pdo->prepare(
-                'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?'
-            );
-            foreach ($lockedProducts as $product) {
-                $decrementStock->execute([$product['quantity'], $product['id']]);
+            foreach ($lockedProducts as ['id' => $id, 'quantity' => $qty]) {
+                $updateStmt->execute([$qty, $id]);
             }
 
             $this->pdo->commit();
 
             return [
-                'order_reference' => $orderReference,
+                'order_reference' => $reference,
                 'total'           => $calculatedTotal,
                 'status'          => 'confirmed',
             ];
-        } catch (Throwable $e) {
+        } catch (PDOException $e) {
             $this->pdo->rollBack();
-            throw new RuntimeException($e->getMessage(), (int) $e->getCode(), $e);
+            throw new RuntimeException('Database error during checkout.', 0, $e);
+        } catch (RuntimeException $e) {
+            $this->pdo->rollBack();
+            throw $e;
         }
     }
 

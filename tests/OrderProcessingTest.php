@@ -16,7 +16,7 @@ class OrderProcessingTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->pdo = new PDO('sqlite::memory:', options: [
+        $this->pdo = new PDO('sqlite::memory:', null, null, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
@@ -32,21 +32,21 @@ class OrderProcessingTest extends TestCase
             )
         ');
 
-        $this->pdo->exec('
+        $this->pdo->exec("
             CREATE TABLE orders (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
                 order_reference TEXT    NOT NULL UNIQUE,
                 customer_id     INTEGER NOT NULL,
                 total_amount    REAL    NOT NULL,
-                status          TEXT    NOT NULL DEFAULT \'confirmed\',
+                status          TEXT    NOT NULL DEFAULT 'confirmed',
                 created_at      TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        ');
+        ");
 
         $this->pdo->exec("
             INSERT INTO products (sku, name, price, stock_quantity) VALUES
                 ('SKU-001', 'Headphones', 149.99, 10),
-                ('SKU-002', 'Keyboard',    89.99, 5)
+                ('SKU-002', 'Keyboard',    89.99,  5)
         ");
 
         $this->service = new OrderProcessingService($this->pdo);
@@ -54,11 +54,11 @@ class OrderProcessingTest extends TestCase
 
     public function testSuccessfulCheckoutDecrementsStock(): void
     {
-        $cartItems = [
+        $cartItems     = [
             ['sku' => 'SKU-001', 'quantity' => 2],
             ['sku' => 'SKU-002', 'quantity' => 1],
         ];
-        $expectedTotal = (149.99 * 2) + (89.99 * 1); // 389.97
+        $expectedTotal = (149.99 * 2) + (89.99 * 1);
 
         $result = $this->service->processCheckout(42, $cartItems, $expectedTotal);
 
@@ -66,23 +66,31 @@ class OrderProcessingTest extends TestCase
         $this->assertEqualsWithDelta($expectedTotal, $result['total'], 0.01);
         $this->assertSame('confirmed', $result['status']);
 
-        $stmt = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-001'");
-        $this->assertSame(8, (int) $stmt->fetchColumn());
+        $row = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-001'")->fetch();
+        $this->assertSame(8, (int) $row['stock_quantity']);
 
-        $stmt = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-002'");
-        $this->assertSame(4, (int) $stmt->fetchColumn());
+        $row = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-002'")->fetch();
+        $this->assertSame(4, (int) $row['stock_quantity']);
     }
 
-    public function testInsufficientStockRollsBack(): void
+    public function testInsufficientStockThrowsAndRollsBack(): void
     {
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/Insufficient stock/');
 
-        $cartItems = [['sku' => 'SKU-002', 'quantity' => 100]];
-        $this->service->processCheckout(1, $cartItems, 8999.0);
+        $this->service->processCheckout(1, [['sku' => 'SKU-002', 'quantity' => 100]], 8999.0);
+    }
 
-        $stmt = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-002'");
-        $this->assertSame(5, (int) $stmt->fetchColumn());
+    public function testStockIsUnchangedAfterFailedCheckout(): void
+    {
+        try {
+            $this->service->processCheckout(1, [['sku' => 'SKU-002', 'quantity' => 100]], 8999.0);
+        } catch (RuntimeException) {
+            // expected
+        }
+
+        $row = $this->pdo->query("SELECT stock_quantity FROM products WHERE sku = 'SKU-002'")->fetch();
+        $this->assertSame(5, (int) $row['stock_quantity']);
     }
 
     public function testTotalMismatchThrows(): void
@@ -90,7 +98,14 @@ class OrderProcessingTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/Total mismatch/');
 
-        $cartItems = [['sku' => 'SKU-001', 'quantity' => 1]];
-        $this->service->processCheckout(1, $cartItems, 999.99);
+        $this->service->processCheckout(1, [['sku' => 'SKU-001', 'quantity' => 1]], 999.99);
+    }
+
+    public function testUnknownSkuThrows(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/Product not found/');
+
+        $this->service->processCheckout(1, [['sku' => 'DOES-NOT-EXIST', 'quantity' => 1]], 10.0);
     }
 }

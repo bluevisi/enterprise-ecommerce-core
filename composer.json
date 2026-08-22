@@ -1,6 +1,6 @@
 {
     "name": "bluevisi/enterprise-ecommerce-core",
-    "description": "Production-ready PHP 8 e-commerce microservice",
+    "description": "PHP 8.2 e-commerce order processing microservice",
     "type": "project",
     "require": {
         "php": ">=8.2",
@@ -20,7 +20,14 @@
             "Tests\\": "tests/"
         }
     },
+    "scripts": {
+        "test": "phpunit",
+        "test:coverage": "phpunit --coverage-text"
+    },
     "config": {
-        "optimize-autoloader": true
-    }
+        "optimize-autoloader": true,
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
 }

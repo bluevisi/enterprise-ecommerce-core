@@ -1,20 +1,11 @@
-# Composer
 /vendor/
 composer.lock
 
-# PHPUnit
 /.phpunit.cache/
 /coverage/
 
-# Environment
 .env
-.env.local
-.env.*.local
 
-# Docker
-.docker/
-
-# IDE / OS
 .idea/
 .vscode/
 *.DS_Store
